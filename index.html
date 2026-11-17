@@ -16,11 +16,24 @@
 <button class="active" data-tab="overview">◫ &nbsp; Overview<small>Live platform summary</small></button>
 <button data-tab="payments">↗ &nbsp; Payments<small>Review requests</small></button>
 <button data-tab="users">♙ &nbsp; Users<small>Student accounts</small></button>
+<button data-tab="free-premium">✦ &nbsp; Free Premium<small>Grant or revoke all-access</small></button>
 </div></aside><main class="main">
 <section id="overview" class="section active"><div class="heading"><div><h2>Overview</h2><p>Your CampusKit operations at a glance.</p></div><button id="refreshAll">↻ Refresh data</button></div><div class="stats">
 <div class="stat"><span>Pending payments</span><strong id="sPending">—</strong></div><div class="stat"><span>Approved payments</span><strong id="sApproved">—</strong></div><div class="stat"><span>Approved revenue</span><strong id="sRevenue">—</strong></div><div class="stat"><span>Registered users</span><strong id="sUsers">—</strong></div></div><div class="panel"><h3>Management Centre is connected</h3><p class="muted">Payment decisions are processed by the existing CampusKit API. User account actions use Firebase Admin. Premium access and student account controls are managed through the existing CampusKit services.</p><div id="overviewMsg" class="notice">Load the sections to view current records.</div></div></section>
 <section id="payments" class="section"><div class="heading"><div><h2>Payment requests</h2><p>Check UTR details before approving any request.</p></div><button id="refreshPayments">↻ Refresh</button></div><div class="panel"><div class="toolbar"><div class="tabs" id="paymentTabs"><button class="active" data-status="pending">Pending</button><button data-status="approved">Approved</button><button data-status="rejected">Rejected</button><button data-status="all">All requests</button></div></div><div class="table-wrap"><table><thead><tr><th>Student</th><th>Feature</th><th>Amount</th><th>UTR</th><th>Submitted</th><th>Status / action</th></tr></thead><tbody id="paymentRows"><tr><td colspan="6" class="empty">Loading payment requests…</td></tr></tbody></table></div></div></section>
 <section id="users" class="section"><div class="heading"><div><h2>User management</h2><p>Review registered Firebase accounts and control access.</p></div><button id="refreshUsers">↻ Refresh</button></div><div class="panel"><div class="toolbar"><input id="userSearch" placeholder="Search name, email or UID…"></div><div class="table-wrap"><table><thead><tr><th>Student</th><th>UID</th><th>Created</th><th>Last sign-in</th><th>Premium access</th><th>Account</th><th>Action</th></tr></thead><tbody id="userRows"><tr><td colspan="7" class="empty">Loading users…</td></tr></tbody></table></div></div></section>
+<section id="free-premium" class="section">
+ <div class="heading"><div><h2>Free Premium Access</h2><p>Grant one Google account permanent access to every paid CampusKit feature. Other users keep normal pricing.</p></div><button id="refreshFreePremium">↻ Refresh</button></div>
+ <div class="panel">
+  <h3>Grant all-features-free access</h3>
+  <p class="muted">Enter the exact Google email used to sign in to CampusKit. The account must have signed in at least once. This bypass applies to all paid feature checks and the AI daily limit.</p>
+  <form id="freePremiumForm" class="formrow"><input id="freePremiumEmail" type="email" autocomplete="email" placeholder="student@gmail.com" required><button class="primary" type="submit">Grant free Premium</button></form>
+  <div id="freePremiumMsg" class="notice">Only authorized admins can manage this list.</div>
+ </div>
+ <div class="panel"><h3>Accounts with free Premium</h3><p class="muted">Removing an account restores normal Premium checks immediately.</p>
+  <div class="table-wrap"><table><thead><tr><th>Google account</th><th>UID</th><th>Granted</th><th>Access</th><th>Action</th></tr></thead><tbody id="freePremiumRows"><tr><td colspan="5" class="empty">Open this section to load accounts.</td></tr></tbody></table></div>
+ </div>
+</section>
 </main></div><div class="foot">CampusKit Management Centre · Separate admin website · Student website remains independent</div></div>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js";
@@ -35,7 +48,7 @@ const featureLabels={"class12-projectile-motion":"Projectile Motion","class12-wa
 
 async function request(method="GET",query="",body){const token=await auth.currentUser?.getIdToken();if(!token)throw Error("Please sign in again.");const r=await fetch(API+query,{method,headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},...(body?{body:JSON.stringify(body)}:{})});const d=await r.json();if(!r.ok)throw Error(d.error||"Request failed");return d}
 function message(id,text,type=""){const el=$(id);el.textContent=text;el.className="notice "+type}
-function show(tab){document.querySelectorAll(".section").forEach(x=>x.classList.toggle("active",x.id===tab));document.querySelectorAll("[data-tab]").forEach(x=>x.classList.toggle("active",x.dataset.tab===tab));if(tab==="payments")loadPayments();if(tab==="users")loadUsers()}
+function show(tab){document.querySelectorAll(".section").forEach(x=>x.classList.toggle("active",x.id===tab));document.querySelectorAll("[data-tab]").forEach(x=>x.classList.toggle("active",x.dataset.tab===tab));if(tab==="payments")loadPayments();if(tab==="users")loadUsers();if(tab==="free-premium")loadFreePremium().catch(e=>message("freePremiumMsg",e.message,"error"))}
 document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>show(b.dataset.tab));
 $("loginBtn").onclick=async()=>{try{await signInWithPopup(auth,provider)}catch(e){message("loginMsg",e.message,"error")}};
 $("logoutBtn").onclick=()=>signOut(auth);
@@ -46,6 +59,34 @@ $("paymentTabs").onclick=e=>{const b=e.target.closest("[data-status]");if(!b)ret
 async function loadUsers(){const d=await request("GET","?resource=users");users=d.users||[];renderUsers()}
 function renderUsers(){const q=$("userSearch").value.toLowerCase();const list=users.filter(u=>(u.email+" "+u.displayName+" "+u.uid).toLowerCase().includes(q));$("userRows").innerHTML=list.length?list.map(u=>'<tr><td><strong>'+safe(u.displayName||"Student")+'</strong><br><span class="muted">'+safe(u.email)+'</span></td><td><code>'+safe(u.uid)+'</code></td><td>'+safe(date(u.createdAt))+'</td><td>'+safe(date(u.lastSignInAt))+'</td><td>'+safe((u.entitlements||[]).filter(x=>x.status==="active").map(x=>x.featureId).join(", ")||"—")+'</td><td><span class="status '+(u.disabled?"disabled":"active")+'">'+(u.disabled?"Disabled":"Active")+'</span></td><td><button class="'+(u.disabled?"good":"bad")+'" data-uid="'+safe(u.uid)+'" data-disabled="'+(!u.disabled)+'">'+(u.disabled?"Enable":"Disable")+'</button></td></tr>').join(""):'<tr><td colspan="7" class="empty">No matching users.</td></tr>';$("userRows").querySelectorAll("[data-uid]").forEach(b=>b.onclick=async()=>{const disabled=b.dataset.disabled==="true";if(!confirm((disabled?"Disable":"Enable")+" this student account?"))return;b.disabled=true;try{await request("PATCH","?resource=users",{uid:b.dataset.uid,disabled});await loadUsers()}catch(e){alert(e.message);b.disabled=false}})}
 $("userSearch").oninput=renderUsers;
+
+let freePremiumAccounts=[];
+async function loadFreePremium(){
+  const d=await request("GET","?resource=free-premium");
+  freePremiumAccounts=d.accounts||[];
+  const body=$("freePremiumRows");
+  body.innerHTML=freePremiumAccounts.length?freePremiumAccounts.map(a=>'<tr><td><strong>'+safe(a.displayName||"CampusKit user")+'</strong><br><span class="muted">'+safe(a.email)+'</span></td><td><code>'+safe(a.uid)+'</code></td><td>'+safe(date(a.grantedAt))+'</td><td><span class="status active">All Premium free</span></td><td><button class="bad" data-revoke-free="'+safe(a.uid)+'">Revoke access</button></td></tr>').join(""):'<tr><td colspan="5" class="empty">No accounts have global free Premium access.</td></tr>';
+  body.querySelectorAll("[data-revoke-free]").forEach(b=>b.onclick=async()=>{
+    if(!confirm("Revoke all-features-free Premium for this account? Its normal paid-feature rules will return."))return;
+    b.disabled=true;
+    try{await request("DELETE","?resource=free-premium&uid="+encodeURIComponent(b.dataset.revokeFree));message("freePremiumMsg","Free Premium access revoked. Normal pricing is restored.","success");await loadFreePremium()}
+    catch(e){message("freePremiumMsg",e.message,"error");b.disabled=false}
+  });
+}
+$("refreshFreePremium").onclick=()=>loadFreePremium().catch(e=>message("freePremiumMsg",e.message,"error"));
+$("freePremiumForm").onsubmit=async e=>{
+  e.preventDefault();
+  const input=$("freePremiumEmail"),button=e.currentTarget.querySelector('button[type="submit"]'),email=input.value.trim();
+  if(!email)return;
+  button.disabled=true;
+  try{
+    const result=await request("POST","?resource=free-premium",{email});
+    message("freePremiumMsg","All Premium features are now free for "+(result.email||email)+".","success");
+    input.value="";
+    await loadFreePremium();
+  }catch(err){message("freePremiumMsg",err.message,"error")}
+  finally{button.disabled=false}
+};
 
 
 async function updateStats(){const [p,u]=await Promise.all([request("GET","?status=all"),request("GET","?resource=users")]);const list=p.requests||[];$("sPending").textContent=list.filter(x=>x.status==="pending").length;$("sApproved").textContent=list.filter(x=>x.status==="approved").length;$("sRevenue").textContent="₹"+list.filter(x=>x.status==="approved").reduce((a,x)=>a+Number(x.amount||0),0);$("sUsers").textContent=(u.users||[]).length}
